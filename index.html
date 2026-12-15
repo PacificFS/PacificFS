@@ -197,6 +197,8 @@
     font-size:19px;font-weight:900;letter-spacing:5px;color:#06263d;
     background:linear-gradient(180deg,#7ce7ff,#25b6e8);box-shadow:0 8px 24px rgba(37,182,232,.45)}
   #startBtn:active{transform:translateY(1px)}
+  #startBtn:disabled{cursor:wait;color:#dff4ff;letter-spacing:2px;
+    background:linear-gradient(180deg,#2c6d94,#1a4a68);box-shadow:none;opacity:.92}
   #helpText{margin-top:10px;font-size:11.5px;color:#9fc6de;line-height:1.85}
   #helpText b{color:#d8f1ff;background:rgba(255,255,255,.1);border-radius:4px;padding:0 5px;font-weight:700}
 
@@ -223,14 +225,17 @@
   #helpPanel td{padding:6px 4px;border-bottom:1px solid rgba(110,205,255,.16);color:#cfe9f7}
   #helpPanel td:first-child{width:118px;color:#8fe3ff;font-weight:700;white-space:nowrap}
   #loadPill{position:fixed;z-index:30;left:50%;top:calc(10px + env(safe-area-inset-top,0px));
-    transform:translateX(-50%);padding:8px 16px 10px;text-align:center;pointer-events:none;
-    min-width:230px;transition:opacity .4s}
+    transform:translateX(-50%);padding:10px 18px 12px;text-align:center;pointer-events:none;
+    width:min(430px,calc(100vw - 24px));transition:opacity .5s}
   #loadPill.done{opacity:0}
-  #loadText{font-size:13px;font-weight:800;letter-spacing:1px;color:#cfe9f7}
-  #loadBarWrap{display:block;height:6px;margin-top:6px;border-radius:3px;
+  #loadText{font-size:15px;font-weight:900;letter-spacing:1px;color:#eaf6ff}
+  #loadSub{font-size:12px;color:#b9d9ee;margin-top:3px;line-height:1.5}
+  #loadBarWrap{display:block;height:8px;margin-top:8px;border-radius:4px;
     background:rgba(255,255,255,.16);overflow:hidden}
-  #loadBar{display:block;height:100%;width:4%;background:#39d0ff;border-radius:3px;
-    transition:width .25s}
+  #loadBar{display:block;height:100%;width:2%;background:linear-gradient(90deg,#25b6e8,#7ce7ff);
+    border-radius:4px;transition:width .18s linear}
+  #fadeVeil{position:fixed;inset:0;z-index:25;background:#0b2239;opacity:0;
+    pointer-events:none;transition:opacity .65s ease}
   #errBox{position:fixed;z-index:99;left:10px;right:10px;top:10px;display:none;padding:12px 14px;border-radius:10px;
     background:rgba(120,20,16,.94);color:#fff;font-size:13px;line-height:1.5;white-space:pre-wrap}
 
@@ -270,10 +275,12 @@
 <body class="menu">
 <div id="scene"></div>
 <div id="errBox"></div>
-<div id="loadPill" class="plate">
-  <div id="loadText">載入世界中…</div>
+<div id="loadPill" class="plate" role="status" aria-live="polite">
+  <div id="loadText">預載世界中… 0%</div>
+  <div id="loadSub">正在完整預載地形、城市與全部機場，完成後才能起飛 — 可先選機型與出發機場</div>
   <div id="loadBarWrap"><i id="loadBar"></i></div>
 </div>
+<div id="fadeVeil"></div>
 
 <!-- ================= HUD ================= -->
 <div id="hud">
@@ -426,7 +433,7 @@
   </div>
 
   <div id="routeSummary"></div>
-  <button id="startBtn" type="button">開始飛行</button>
+  <button id="startBtn" type="button" disabled>載入中… 0%</button>
   <h2>出發位置與操控</h2>
   <div class="segRow">
     <button class="seg sel" id="startRunwayBtn" type="button">跑道起飛</button>
@@ -837,6 +844,25 @@ var TAIPEI_HILLS=[
   {x:4020,z:-8480,h:22,r:330}    /* 東側丘陵（避開松山進場航道） */
 ];
 function heightAt(x,z){
+  /* 機場園區矩形內直接回傳整平高度（與下方緩坡 lerp 在 dd=0 時相同），
+     物理每幀查詢與地形網格生成都更快 */
+  for(var ai=0;ai<AIRPORTS.length;ai++){
+    var aap=AIRPORTS[ai];
+    if(Math.abs(x-aap.x)>1250||Math.abs(z-aap.z)>1250)continue;
+    var alay=airportLayout(aap),aloc=airportLocal(aap,x,z);
+    if(Math.abs(aloc.along)<=alay.L/2+240&&
+       aloc.across>=alay.acrossMin-190&&aloc.across<=alay.acrossMax+190)
+      return 0.20;
+    if(alay.extraGround){
+      for(var ae=0;ae<alay.extraGround.length;ae++){
+        var aeg=alay.extraGround[ae],aea=aloc.along-aeg.along,
+            aec=aloc.across-aeg.across;
+        var aeu=aea*aeg.dirA+aec*aeg.dirC,aev=-aea*aeg.dirC+aec*aeg.dirA;
+        if(Math.abs(aeu)<=aeg.len/2+150&&Math.abs(aev)<=aeg.wid/2+150)
+          return 0.20;
+      }
+    }
+  }
   var h,land=true;
   var nearIsland=(x>-5440&&x<5440&&z>-10400&&z<10400);
   if(nearIsland&&pointInIsland(x,z)){
@@ -1068,40 +1094,196 @@ function oceanTexture(){
 }
 var oceanTex=oceanTexture();
 var oceanMat=new THREE.MeshStandardMaterial({map:oceanTex,color:0x8fc4e8,roughness:0.16,metalness:0.10,
-  depthWrite:false});
+  polygonOffset:true,polygonOffsetFactor:6,polygonOffsetUnits:6});
 var ocean=new THREE.Mesh(new THREE.PlaneGeometry(190000,120000),oceanMat);
 ocean.rotation.x=-Math.PI/2;ocean.position.set(19200,-0.55,-5200);
-ocean.renderOrder=1;    /* 海洋後畫、深度測試、不寫深度：不蓋跑道，也沒有地形矩形接縫 */
+ocean.renderOrder=1;    /* 海洋後畫 + 深度推後：不蓋跑道/停機坪，也沒有地形矩形接縫 */
+ocean.frustumCulled=false;
 scene.add(ocean);
 
-/* ---------- 載入進度：分段生成，避免一次卡住 ---------- */
-var LOAD={done:0,total:0,failed:[]};
-function loadProgress(label){
+/* ---------- 預載佇列：全部載完才解鎖起飛 ----------
+   舊版用計時器分段生成、開始按鈕不擋，玩家能飛進半載入的場景，
+   地形/城市/機場就跟著飛機一段一段突然冒出來。
+   新版：所有場景（地形、城市、鄉村、地標、14 座機場）都在選單階段
+   完整預載，重工作切成每幀約 14ms 的小段（generator yield），
+   進度條連續更新、選單不卡；順序以出發機場為中心向外擴散，
+   最後預熱材質/貼圖到 GPU。飛行中不再生成任何場景物件，
+   高速飛行與時間加速 ×16 都不會遇到 pop-in 或載入卡頓。 */
+var LOAD={queue:[],current:null,done:0,total:0,doneWeight:0,totalWeight:0,
+          ready:false,started:false,failed:[],failedTasks:[],blocked:false,
+          pct:0,label:"準備中",
+          timings:{},startedAt:0,finishedAt:0};
+function loadProgressUI(){
+  var pct=LOAD.totalWeight?
+    Math.min(100,Math.floor((LOAD.doneWeight+
+      (LOAD.current?LOAD.current.weight*LOAD.current.frac:0))/
+      LOAD.totalWeight*100)):0;
+  if(LOAD.ready)pct=100;
+  LOAD.pct=pct;
   var pill=document.getElementById("loadPill");
-  if(!pill)return;
-  var pct=LOAD.total?Math.round(LOAD.done/LOAD.total*100):4;
-  document.getElementById("loadText").textContent=
-    LOAD.done>=LOAD.total&&LOAD.total>0?
-      ("載入完成"+(LOAD.failed.length?"（"+LOAD.failed.join("、")+"已降載）":"")):
-      ("載入中 "+pct+"% · "+label);
-  document.getElementById("loadBar").style.width=Math.max(4,pct)+"%";
-  if(LOAD.total>0&&LOAD.done>=LOAD.total){
-    setTimeout(function(){pill.classList.add("done");},900);
+  if(pill){
+    document.getElementById("loadText").textContent=LOAD.blocked?
+      ("載入失敗："+LOAD.failed.join("、")):
+      LOAD.ready?
+      ("載入完成 ✓"+(LOAD.failed.length?
+        "（"+LOAD.failed.join("、")+"已降載）":" 全部機場與城市已預載")):
+      ("預載世界中… "+pct+"% · "+LOAD.label);
+    var sub=document.getElementById("loadSub");
+    if(sub)sub.textContent=LOAD.blocked?
+      "必要場景（地形/機場鋪面）未完整載入，已阻止起飛 — 點下方按鈕重試":
+      LOAD.ready?"全部機場跑道、滑行道、停機坪已完整預載，可以起飛":
+      "正在完整預載地形、城市與全部機場，完成後才能起飛 — 可先選機型與出發機場";
+    document.getElementById("loadBar").style.width=Math.max(2,pct)+"%";
+    if(LOAD.blocked)pill.classList.remove("done");
+  }
+  var btn=document.getElementById("startBtn");
+  if(btn){
+    btn.disabled=!LOAD.ready&&!LOAD.blocked;
+    btn.textContent=LOAD.blocked?"載入失敗，點此重試":
+      LOAD.ready?"開始飛行":("載入中… "+pct+"%");
   }
 }
-function scheduleStage(label,fn,delay){
-  LOAD.total++;
-  setTimeout(function(){
-    try{fn();}
-    catch(err){
-      /* 失敗自動降載重試一次 */
-      try{
-        if(typeof applyQuality==="function")applyQuality("smooth");
-        fn();
-      }catch(err2){LOAD.failed.push(label);}
+function loadProgress(){loadProgressUI();}   /* 相容舊呼叫 */
+function registerStage(label,fn,weight,priority,airportId,noRetry,essential){
+  var task={label:label,fn:fn,weight:weight||1,
+            priority:(priority===undefined?50:priority),
+            airportId:airportId||null,noRetry:!!noRetry,essential:!!essential,
+            gen:null,frac:0,retried:false};
+  LOAD.queue.push(task);LOAD.total++;LOAD.totalWeight+=task.weight;
+  return task;
+}
+function scheduleStage(label,fn,weight,priority,noRetry,essential){
+  return registerStage(label,fn,weight,priority,null,noRetry,essential);
+}
+/* 出發機場最優先，其餘機場依距離由近到遠；換出發機場時重排未載入的 */
+function airportPriority(ap){
+  if(typeof S==="undefined"||!S)return ap.id==="TPE"?5:60;
+  if(ap.id===S.depId)return 5;
+  var dep=null;
+  for(var i=0;i<AIRPORTS.length;i++)if(AIRPORTS[i].id===S.depId)dep=AIRPORTS[i];
+  if(!dep)return 60;
+  return 50+Math.hypot(ap.x-dep.x,ap.z-dep.z)/450;
+}
+function sortPreloadQueue(){
+  LOAD.queue.forEach(function(task){
+    if(task.airportId){
+      for(var i=0;i<AIRPORTS.length;i++)
+        if(AIRPORTS[i].id===task.airportId)task.priority=airportPriority(AIRPORTS[i]);
     }
-    LOAD.done++;loadProgress(label);
-  },delay||30);
+  });
+  LOAD.queue.sort(function(a,b){return a.priority-b.priority;});
+}
+function reprioritizePreload(){if(!LOAD.ready)sortPreloadQueue();}
+/* 最後一步：把所有材質程式與貼圖先送上 GPU，
+   飛行中第一次看到某座機場/城市時不再編譯/上傳卡頓 */
+function* warmupStage(){
+  try{renderer.compile(scene,camera);}catch(e){}
+  yield 0.35;
+  var seen=[],texs=[];
+  scene.traverse(function(obj){
+    var mats=obj.material?(Array.isArray(obj.material)?obj.material:[obj.material]):[];
+    mats.forEach(function(m){
+      ["map","emissiveMap","alphaMap","roughnessMap","metalnessMap"].forEach(function(k){
+        var t=m[k];
+        if(t&&t.isTexture&&seen.indexOf(t)<0){seen.push(t);texs.push(t);}
+      });
+    });
+  });
+  for(var i=0;i<texs.length;i++){
+    try{renderer.initTexture(texs[i]);}catch(e){}
+    if(i%24===23)yield 0.35+0.65*(i+1)/Math.max(1,texs.length);
+  }
+  yield 1;
+}
+function finishPreload(){
+  LOAD.finishedAt=performance.now();
+  if(LOAD.failedTasks.length){
+    /* 地形/機場等必要項目失敗：阻止起飛，不讓玩家看到半個機場 */
+    LOAD.blocked=true;LOAD.ready=false;LOAD.label="載入失敗";
+    loadProgressUI();
+    return;
+  }
+  LOAD.ready=true;LOAD.blocked=false;LOAD.label="載入完成";
+  loadProgressUI();
+  setTimeout(function(){
+    var pill=document.getElementById("loadPill");
+    if(pill)pill.classList.add("done");
+  },1600);
+}
+function retryPreload(){
+  if(!LOAD.blocked)return;
+  var tasks=LOAD.failedTasks.slice();
+  LOAD.failedTasks=[];LOAD.failed=[];LOAD.blocked=false;
+  tasks.forEach(function(task){
+    task.retried=false;task.gen=null;task.started=false;task.frac=0;
+    LOAD.doneWeight-=task.weight;LOAD.done--;
+    if(task.airportId)for(var i=0;i<AIRPORTS.length;i++)
+      if(AIRPORTS[i].id===task.airportId)AIRPORTS[i].buildRetried=false;
+    LOAD.queue.push(task);
+  });
+  sortPreloadQueue();
+  loadProgressUI();
+  setTimeout(preloadTick,0);
+}
+function preloadTick(){
+  /* 每片約 28ms 工作後讓出主執行緒：進度條連續更新、選單可操作，
+     又不被低幀率裝置的 rAF 間隔拖慢總載入時間 */
+  var sliceStart=performance.now();
+  var deadline=sliceStart+(LOW_PERF?24:28);
+  while(LOAD.queue.length||LOAD.current){
+    if(!LOAD.current){
+      LOAD.current=LOAD.queue.shift();
+      LOAD.current.frac=0;LOAD.label=LOAD.current.label;
+      LOAD.current.t0=performance.now();
+      loadProgressUI();
+    }
+    var task=LOAD.current;
+    try{
+      if(!task.gen&&!task.started){
+        task.started=true;
+        var r=task.fn();
+        if(r&&typeof r.next==="function")task.gen=r;
+      }
+      if(task.gen){
+        var step;
+        do{
+          step=task.gen.next();
+          if(!step.done&&typeof step.value==="number")
+            task.frac=clamp(step.value,0,1);
+        }while(!step.done&&performance.now()<deadline);
+        if(step.done)task.frac=1;
+        else{loadProgressUI();break;}
+      }
+      LOAD.timings[task.label]=Math.round(performance.now()-task.t0);
+      LOAD.doneWeight+=task.weight;LOAD.done++;LOAD.current=null;
+      loadProgressUI();
+    }catch(err){
+      if(!task.retried&&!task.noRetry){
+        /* 失敗降載重試一次（城市/鄉村/機場會先移除半成品再重建） */
+        task.retried=true;task.gen=null;task.started=false;task.frac=0;
+        if(task.airportId)for(var rai=0;rai<AIRPORTS.length;rai++)
+          if(AIRPORTS[rai].id===task.airportId)AIRPORTS[rai].buildRetried=false;
+        try{if(typeof applyQuality==="function")applyQuality("smooth");}catch(e){}
+        loadProgressUI();
+      }else{
+        if(LOAD.failed.indexOf(task.label)<0)LOAD.failed.push(task.label);
+        if(task.essential)LOAD.failedTasks.push(task);
+        LOAD.doneWeight+=task.weight;LOAD.done++;LOAD.current=null;
+        loadProgressUI();
+      }
+    }
+    if(performance.now()>=deadline)break;
+  }
+  if(LOAD.queue.length||LOAD.current)setTimeout(preloadTick,0);
+  else finishPreload();
+}
+function startPreload(){
+  if(LOAD.started)return;
+  LOAD.started=true;LOAD.startedAt=performance.now();
+  registerStage("預熱畫面材質",warmupStage,4,999);
+  sortPreloadQueue();
+  loadProgressUI();
+  setTimeout(preloadTick,0);
 }
 
 /* 城市定義：R 為市區半徑（世界單位），h 為市中心最高建築量級。
@@ -1188,10 +1370,10 @@ function riverClear(x,z,margin){
 }
 
 /* 台灣島地形 */
-(function buildTerrain(){
-  /* 格距約 57 單位（舊版 96）：海岸線與機場整平邊緣的三角形
+function* buildTerrain(){
+  /* 格距約 66 單位（舊版 96）：海岸線與機場整平邊緣的三角形
      不再大面積斜切進陸地/機場，避免水色楔入內陸、地形隆起切過跑道 */
-  var W=12640,D=21760,SX=220,SZ=380;
+  var W=12640,D=21760,SX=192,SZ=332;
   var geo=new THREE.PlaneGeometry(W,D,SX,SZ);
   geo.rotateX(-Math.PI/2);
   geo.translate(0,0,-1280);
@@ -1266,7 +1448,9 @@ function riverClear(x,z,margin){
       tmp.r*=v;tmp.g*=v;tmp.b*=v;
     }
     colors[i*3]=tmp.r;colors[i*3+1]=tmp.g;colors[i*3+2]=tmp.b;
+    if(i%4500===4499)yield 0.80*i/pos.count;
   }
+  yield 0.82;
   geo.computeVertexNormals();
   var nrm=geo.attributes.normal;
   for(var vi=0;vi<pos.count;vi++){          /* 陡坡露岩，山形更立體 */
@@ -1277,16 +1461,20 @@ function riverClear(x,z,margin){
       colors[vi*3+1]=lerp(colors[vi*3+1],0.44,rockMix);
       colors[vi*3+2]=lerp(colors[vi*3+2],0.38,rockMix);
     }
+    if(vi%9000===8999)yield 0.82+0.16*vi/pos.count;
   }
   geo.setAttribute("color",new THREE.BufferAttribute(colors,3));
   var terrain=new THREE.Mesh(geo,new THREE.MeshStandardMaterial({
     vertexColors:true,roughness:0.95,metalness:0}));
   terrain.receiveShadow=true;
+  terrain.frustumCulled=false;
   scene.add(terrain);
-})();
+  yield 1;
+}
+scheduleStage("台灣地形",buildTerrain,16,0,false,true);
 
 /* 離島 / 日本 / 加州陸地 + 綠島、蘭嶼 */
-(function buildOtherLand(){
+function buildOtherLand(){
   var sandMat=new THREE.MeshStandardMaterial({color:0xdcc79c,roughness:1});
   /* 離島/日本/加州陸地：田野與林地拼貼紋理，不再一整片均勻綠 */
   function landTexture(base,patches){
@@ -1354,7 +1542,8 @@ function riverClear(x,z,margin){
     var hill=new THREE.Mesh(new THREE.ConeGeometry(s[2],s[3],18),landMat);
     hill.position.set(p.x,s[3]/2-0.4,p.z);hill.scale.z=1.3;scene.add(hill);
   });
-})();
+}
+scheduleStage("離島與海外陸地",buildOtherLand,3,2);
 
 /* 城市建築（InstancedMesh）：依國家分風格
    台灣：暖色混凝土、騎樓/透天低樓、紅瓦廟宇屋頂
@@ -1392,14 +1581,23 @@ var buildingMat=new THREE.MeshStandardMaterial({map:facadeTex.map,
   emissiveMap:facadeTex.emissiveMap,emissive:0xffca7a,emissiveIntensity:0.05,
   roughness:0.68,metalness:0.14});
 var neonMat=new THREE.MeshBasicMaterial({toneMapped:false});
-function buildCities(){
+function* buildCities(){
   /* 城市分區漸層（中心 → 外圍）：
      downtown t<0.20 高樓密集、最高建築在中心
      inner    t<0.45 中高層商業/住宅
      mid      t<0.72 中低層住宅，開始出現公園
      suburb   t<1.00 低矮獨棟住宅、斜屋頂、庭院綠地與樹木，密度漸疏
      建築落在街區格線上，格線間隙即街道；另有環狀道路與放射幹道。 */
-  var cities=CITY_DEFS;
+  var cities=CITY_DEFS.slice();
+  /* 出發機場周邊城市先載，選單裡先看到完整的出發地周邊 */
+  if(typeof S!=="undefined"&&S){
+    var depAp=null;
+    for(var dai=0;dai<AIRPORTS.length;dai++)
+      if(AIRPORTS[dai].id===S.depId)depAp=AIRPORTS[dai];
+    if(depAp)cities.sort(function(a,b){
+      return Math.hypot(a.cx-depAp.x,a.cz-depAp.z)-
+             Math.hypot(b.cx-depAp.x,b.cz-depAp.z);});
+  }
   var spacing=LOW_PERF?20:15;
   var estCells=0;
   cities.forEach(function(c){estCells+=Math.PI*c.R*c.R/(spacing*spacing);});
@@ -1412,9 +1610,11 @@ function buildCities(){
   var roofMesh=new THREE.InstancedMesh(geo,
     new THREE.MeshStandardMaterial({roughness:0.9}),cap);
   var groundMesh=new THREE.InstancedMesh(geo,
-    new THREE.MeshStandardMaterial({roughness:1}),cap);
+    new THREE.MeshStandardMaterial({roughness:1,polygonOffset:true,
+      polygonOffsetFactor:-1,polygonOffsetUnits:-1}),cap);
   var roadMesh=new THREE.InstancedMesh(geo,
-    new THREE.MeshStandardMaterial({roughness:0.98}),LOW_PERF?9500:17000);
+    new THREE.MeshStandardMaterial({roughness:0.98,polygonOffset:true,
+      polygonOffsetFactor:-2,polygonOffsetUnits:-2}),LOW_PERF?9500:17000);
   var neonMesh=new THREE.InstancedMesh(geo,neonMat,680);
   var palmTrunk=new THREE.InstancedMesh(
     new THREE.CylinderGeometry(0.22,0.34,1,6).translate(0,0.5,0),
@@ -1459,7 +1659,38 @@ function buildCities(){
       mesh2.setColorAt(i,col);
     }
   }
-  cities.forEach(function(c,ci){
+  /* InstancedMesh 先掛上場景、count 從 0 增長：城市在預載階段
+     一座座完整出現（只上傳新增 instance 的 buffer 範圍），
+     而不是全部算完才整片彈出來；frustumCulled 關閉避免
+     包圍球未更新時整片城市被裁掉又冒出來 */
+  var cityMeshes=[groundMesh,roadMesh,mesh,houseMesh,roofMesh,pitchedRoof,
+                  treeMesh,neonMesh,palmTrunk,palmTop];
+  if(window.__cityMeshes)window.__cityMeshes.forEach(function(mm){scene.remove(mm);});
+  window.__cityMeshes=cityMeshes;
+  var flushed={};
+  function flushCities(){
+    [[mesh,idx],[houseMesh,houseIdx],[roofMesh,roofIdx],
+     [groundMesh,groundIdx],[roadMesh,roadIdx],[neonMesh,neonIdx],
+     [palmTrunk,palmIdx],[palmTop,palmIdx],[pitchedRoof,pitchedIdx],
+     [treeMesh,treeIdx]].forEach(function(pr){
+      var mm=pr[0],cur=pr[1],prev=flushed[mm.id]||0;
+      if(cur>prev){
+        mm.instanceMatrix.addUpdateRange(prev*16,(cur-prev)*16);
+        mm.instanceMatrix.needsUpdate=true;
+        if(mm.instanceColor){
+          mm.instanceColor.addUpdateRange(prev*3,(cur-prev)*3);
+          mm.instanceColor.needsUpdate=true;
+        }
+      }
+      mm.count=cur;flushed[mm.id]=cur;
+    });
+  }
+  cityMeshes.forEach(function(mm){
+    mm.count=0;mm.frustumCulled=false;
+    mm.castShadow=false;mm.receiveShadow=true;scene.add(mm);
+  });
+  for(var ci=0;ci<cities.length;ci++){
+    var c=cities[ci];
     var center={x:c.cx,z:c.cz};
     var pal=palettes[c.style],roofPal=roofPalettes[c.style];
     var cg=Math.cos(c.grid),sg=Math.sin(c.grid);
@@ -1523,6 +1754,10 @@ function buildCities(){
     }
     var half=Math.ceil(c.R*1.55/spacing);
     for(var gxI=-half;gxI<=half;gxI++){
+      if((gxI+half)%14===13){
+        flushCities();
+        yield 0.92*(ci+(gxI+half)/(2*half+1))/cities.length;
+      }
       for(var gzI=-half;gzI<=half;gzI++){
         var lx2=gxI*spacing+(rnd()-0.5)*3.2;
         var lz2=gzI*spacing+(rnd()-0.5)*3.2;
@@ -1649,18 +1884,11 @@ function buildCities(){
           tw*1.04,0.8,tw*1.04,roofPal[0],1);
       });
     }
-  });
-  mesh.count=idx;houseMesh.count=houseIdx;roofMesh.count=roofIdx;groundMesh.count=groundIdx;
-  roadMesh.count=roadIdx;neonMesh.count=neonIdx;
-  palmTrunk.count=palmIdx;palmTop.count=palmIdx;
-  pitchedRoof.count=pitchedIdx;treeMesh.count=treeIdx;
-  [groundMesh,roadMesh,mesh,houseMesh,roofMesh,pitchedRoof,treeMesh,
-   neonMesh,palmTrunk,palmTop].forEach(function(mm){
-    mm.instanceMatrix.needsUpdate=true;
-    if(mm.instanceColor)mm.instanceColor.needsUpdate=true;
-    mm.castShadow=false;mm.receiveShadow=true;
-    scene.add(mm);
-  });
+    flushCities();
+    yield 0.92*(ci+1)/cities.length;
+  }
+  flushCities();
+  yield 0.94;
   var fogMat=new THREE.MeshStandardMaterial({color:0xffffff,roughness:1,
     transparent:true,opacity:0.34,depthWrite:false});
   [[37200,-11800,560,26],[38400,-10900,480,22],[36200,-12500,420,20],[39400,-10100,440,18]]
@@ -1884,13 +2112,13 @@ function buildCities(){
     });
     landmarkLabel("信義區",p.x,86,p.z+120);
   })();
+  yield 1;
 }
-/* 延後生成：選單與地形先出現，城市隨後補齊，縮短首次載入 */
-scheduleStage("城市建築",buildCities,60);
+scheduleStage("城市建築",buildCities,26,10);
 /* ================= 鄉村聚落、農田與電線 =================
    城市與城市之間沿公路有村莊小房子、農田地塊，
    輸電鐵塔 + 電線與路邊電線桿連接各城市，飛行途中地面不空曠。 */
-function buildRural(){
+function* buildRural(){
   var density=LOW_PERF?0.55:1;
   var geo=new THREE.BoxGeometry(1,1,1);geo.translate(0,0.5,0);
   function inst(g,mat,cap){return new THREE.InstancedMesh(g,mat,cap);}
@@ -1899,8 +2127,10 @@ function buildRural(){
     new THREE.MeshStandardMaterial({roughness:0.82}),2800);
   var treeM=inst(new THREE.ConeGeometry(1,1,7).translate(0,0.5,0),
     new THREE.MeshStandardMaterial({roughness:0.95}),2000);
-  var fieldM=inst(geo,new THREE.MeshStandardMaterial({roughness:1}),1500);
-  var roadM=inst(geo,new THREE.MeshStandardMaterial({roughness:0.98}),1800);
+  var fieldM=inst(geo,new THREE.MeshStandardMaterial({roughness:1,
+    polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1}),1500);
+  var roadM=inst(geo,new THREE.MeshStandardMaterial({roughness:0.98,
+    polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2}),1800);
   var towerM=inst(new THREE.CylinderGeometry(0.55,2.7,1,4).translate(0,0.5,0),
     new THREE.MeshStandardMaterial({color:0x6a625a,roughness:0.7,metalness:0.35}),460);
   var armM=inst(geo,new THREE.MeshStandardMaterial({color:0x5d564e,roughness:0.7,metalness:0.35}),1000);
@@ -1974,11 +2204,35 @@ function buildRural(){
     ["東京","新宿"],["新宿","橫濱"],["洛杉磯","聖塔莫尼卡"],
     ["舊金山","Daly City"],["香港","港島中環"],["港島中環","銅鑼灣"],
     ["香港","荃灣"],["荃灣","屯門"],["香港","沙田"]];
-  LINKS.forEach(function(link,li){
+  var ruralMeshes=[fieldM,roadM,houseM,roofM,treeM,towerM,armM,poleM];
+  if(window.__ruralMeshes)window.__ruralMeshes.forEach(function(mm){scene.remove(mm);});
+  window.__ruralMeshes=ruralMeshes;
+  var flushedR={};
+  function flushRural(){
+    [[houseM,hi],[roofM,ri],[treeM,ti],[fieldM,fi],[roadM,di],
+     [towerM,twI],[armM,armI],[poleM,poI]].forEach(function(pr){
+      var mm=pr[0],cur=pr[1],prev=flushedR[mm.id]||0;
+      if(cur>prev){
+        mm.instanceMatrix.addUpdateRange(prev*16,(cur-prev)*16);
+        mm.instanceMatrix.needsUpdate=true;
+        if(mm.instanceColor){
+          mm.instanceColor.addUpdateRange(prev*3,(cur-prev)*3);
+          mm.instanceColor.needsUpdate=true;
+        }
+      }
+      mm.count=cur;flushedR[mm.id]=cur;
+    });
+  }
+  ruralMeshes.forEach(function(mm){
+    mm.count=0;mm.frustumCulled=false;
+    mm.castShadow=false;mm.receiveShadow=true;scene.add(mm);
+  });
+  for(var li=0;li<LINKS.length;li++){
+    var link=LINKS[li];
     var A=cityByName(link[0]),B=cityByName(link[1]);
-    if(!A||!B)return;
+    if(!A||!B)continue;
     var dx=B.cx-A.cx,dz=B.cz-A.cz,len=Math.hypot(dx,dz);
-    if(len<60)return;
+    if(len<60)continue;
     var ux=dx/len,uz=dz/len,px=-uz,pz=ux;
     var curve=Math.min(260,len*0.07)*((li%2)?1:-1);
     var phase=rnd()*9;
@@ -2068,11 +2322,14 @@ function buildRural(){
       if(Math.hypot(P2.x-P1.x,P2.z-P1.z)>140)continue;
       addWire(P1.x,P1.top,P1.z,P2.x,P2.top,P2.z,0.85);
     }
-  });
+    flushRural();
+    yield 0.78*(li+1)/LINKS.length;
+  }
   /* 西部平原散布農舍與農田（城市之間不空曠） */
   var placed=0,attempts=0,target=Math.round(330*density);
   while(placed<target&&attempts<2600){
     attempts++;
+    if(attempts%350===0){flushRural();yield 0.78+0.10*attempts/2600;}
     var x=-4700+rnd()*5400,z=-8400+rnd()*16800;
     if(x-spineX(z)>-1350)continue;
     if(minCityT(x,z)<1.30)continue;
@@ -2090,6 +2347,7 @@ function buildRural(){
   placed=0;attempts=0;target=Math.round(120*density);
   while(placed<target&&attempts<1400){
     attempts++;
+    if(attempts%350===0){flushRural();yield 0.88+0.08*attempts/1400;}
     var ex=spineX(0),ez=-7600+rnd()*15200;
     ex=spineX(ez)+260+rnd()*950;
     if(minCityT(ex,ez)<1.30)continue;
@@ -2099,14 +2357,7 @@ function buildRural(){
     if(rnd()<0.4)addHouse(ex+(rnd()-0.5)*46,ez+(rnd()-0.5)*46,egy,rnd()*Math.PI);
     placed++;
   }
-  houseM.count=hi;roofM.count=ri;treeM.count=ti;fieldM.count=fi;
-  roadM.count=di;towerM.count=twI;armM.count=armI;poleM.count=poI;
-  [fieldM,roadM,houseM,roofM,treeM,towerM,armM,poleM].forEach(function(mm){
-    mm.instanceMatrix.needsUpdate=true;
-    if(mm.instanceColor)mm.instanceColor.needsUpdate=true;
-    mm.castShadow=false;mm.receiveShadow=true;
-    scene.add(mm);
-  });
+  flushRural();
   if(wirePos.length){
     var wg=new THREE.BufferGeometry();
     wg.setAttribute("position",new THREE.Float32BufferAttribute(wirePos,3));
@@ -2115,8 +2366,9 @@ function buildRural(){
     wires.frustumCulled=false;
     scene.add(wires);
   }
+  yield 1;
 }
-scheduleStage("鄉村與電線",buildRural,130);
+scheduleStage("鄉村與電線",buildRural,9,30);
 
 
 var labelSprites=[];
@@ -2718,7 +2970,7 @@ function buildLandmarks(){
     landmarkLabel("玉山",YUSHAN.x,heightAt(YUSHAN.x,YUSHAN.z)+64,YUSHAN.z);
   })();
 }
-scheduleStage("地標",buildLandmarks,140);
+scheduleStage("地標",buildLandmarks,6,40,true);
 
 /* ---------- 機場 ---------- */
 var runwayLightMat=new THREE.MeshStandardMaterial({color:0xfff6d8,
@@ -3156,12 +3408,13 @@ function buildAirport(ap){
   holder.position.set(ap.x,0,ap.z);
   holder.rotation.y=-rw0.heading*DEG;
   scene.add(holder);
+  ap.holderGroup=holder;   /* 失敗重試時先移除半成品，不留半座機場 */
   var sandMat=new THREE.MeshStandardMaterial({color:0xdcc79c,roughness:1});
   var grassTex=new THREE.CanvasTexture(makeGrassCanvas());
   grassTex.wrapS=grassTex.wrapT=THREE.RepeatWrapping;
   grassTex.colorSpace=THREE.SRGBColorSpace;grassTex.anisotropy=4;
   var grassMat=new THREE.MeshStandardMaterial({map:grassTex,roughness:1,
-    side:THREE.DoubleSide});
+    side:THREE.DoubleSide,polygonOffset:true,polygonOffsetFactor:-1,polygonOffsetUnits:-1});
   if(!asphaltCanvas)asphaltCanvas=makeNoiseCanvas("#4c5359",
     ["rgba(255,255,255,0.07)","rgba(0,0,0,0.16)","rgba(180,190,198,0.08)"],false);
   if(!concreteCanvas)concreteCanvas=makeNoiseCanvas("#9aa1a6",
@@ -3174,11 +3427,18 @@ function buildAirport(ap){
   concreteTex.wrapS=concreteTex.wrapT=THREE.RepeatWrapping;
   concreteTex.repeat.set(7,7);concreteTex.colorSpace=THREE.SRGBColorSpace;
   concreteTex.anisotropy=4;
-  var asphaltMat=new THREE.MeshStandardMaterial({map:asphaltTex,roughness:0.96});
-  var apronMat=new THREE.MeshStandardMaterial({map:concreteTex,roughness:0.95});
-  var yellowMat=new THREE.MeshStandardMaterial({color:0xf2c230,roughness:0.8});
-  var whiteMat=new THREE.MeshStandardMaterial({color:0xe8ecee,roughness:0.85});
-  var jointMat=new THREE.MeshStandardMaterial({color:0x7d848a,roughness:0.95});
+  /* 鋪面材質深度往前拉：遠距離/高空看機場時，跑道滑行道停機坪
+     不會被地形、田野貼片或海洋的深度誤差蓋掉整片消失 */
+  var asphaltMat=new THREE.MeshStandardMaterial({map:asphaltTex,roughness:0.96,
+    polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2});
+  var apronMat=new THREE.MeshStandardMaterial({map:concreteTex,roughness:0.95,
+    polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2});
+  var yellowMat=new THREE.MeshStandardMaterial({color:0xf2c230,roughness:0.8,
+    polygonOffset:true,polygonOffsetFactor:-3,polygonOffsetUnits:-3});
+  var whiteMat=new THREE.MeshStandardMaterial({color:0xe8ecee,roughness:0.85,
+    polygonOffset:true,polygonOffsetFactor:-3,polygonOffsetUnits:-3});
+  var jointMat=new THREE.MeshStandardMaterial({color:0x7d848a,roughness:0.95,
+    polygonOffset:true,polygonOffsetFactor:-3,polygonOffsetUnits:-3});
   function plane(w,l,x,along,y,mat){
     var m=new THREE.Mesh(new THREE.PlaneGeometry(w,l),mat);
     m.rotation.x=-Math.PI/2;m.position.set(x,y,-along);
@@ -3245,7 +3505,7 @@ function buildAirport(ap){
         new THREE.PlaneGeometry(platW+760,lay.L+980),
         new THREE.MeshStandardMaterial({map:patchTex,transparent:true,
           roughness:1,depthWrite:false,
-          polygonOffset:true,polygonOffsetFactor:-2}));
+          polygonOffset:true,polygonOffsetFactor:6,polygonOffsetUnits:6}));
       patch.rotation.x=-Math.PI/2;
       patch.position.set(platCx,0.215,0);
       patch.renderOrder=2;patch.receiveShadow=true;
@@ -3418,7 +3678,8 @@ function buildAirport(ap){
        只有聯絡滑行道在需要處連接 */
     rplane(rw.width+6,rw.length+16,0,0,0.385,asphaltMat);
     var runway=new THREE.Mesh(new THREE.PlaneGeometry(rw.width,rw.length),
-      new THREE.MeshStandardMaterial({map:runwayTexture(rw),roughness:0.92}));
+      new THREE.MeshStandardMaterial({map:runwayTexture(rw),roughness:0.92,
+        polygonOffset:true,polygonOffsetFactor:-3,polygonOffsetUnits:-3}));
     runway.rotation.x=-Math.PI/2;
     runway.position.set(0,0.42,0);
     runway.receiveShadow=true;rGroup.add(runway);
@@ -3876,6 +4137,7 @@ function ensureAirportBuilt(ap){
     ap.built=true;ap.buildFailed=false;
     return true;
   }catch(err){
+    if(ap.holderGroup){scene.remove(ap.holderGroup);ap.holderGroup=null;}
     if(!ap.buildRetried){
       ap.buildRetried=true;
       try{
@@ -3883,33 +4145,23 @@ function ensureAirportBuilt(ap){
         buildAirport(ap);
         ap.built=true;ap.buildFailed=false;
         return true;
-      }catch(err2){}
+      }catch(err2){
+        if(ap.holderGroup){scene.remove(ap.holderGroup);ap.holderGroup=null;}
+      }
     }
     ap.buildFailed=true;
     if(LOAD.failed.indexOf(ap.name)<0)LOAD.failed.push(ap.name);
     return false;
   }
 }
-(function buildAirportsStaged(){
-  var order=AIRPORTS.slice().sort(function(a,b){
-    return (a.id==="TPE"?-1:0)-(b.id==="TPE"?-1:0);});
-  LOAD.total+=order.length;
-  var idx=0;
-  function next(){
-    if(idx>=order.length){loadProgress("機場");return;}
-    var ap=order[idx++];
-    ensureAirportBuilt(ap);
-    LOAD.done++;
-    loadProgress("機場 "+ap.name+" "+idx+"/"+order.length);
-    setTimeout(next,24);
-  }
-  setTimeout(next,10);
-  /* 保底：12 秒後即使還有背景工作也收起進度提示 */
-  setTimeout(function(){
-    var pill=document.getElementById("loadPill");
-    if(pill)pill.classList.add("done");
-  },12000);
-})();
+/* 每座機場註冊為一個預載任務：出發機場最先、其餘依距離由近到遠
+   （sortPreloadQueue 依 S.depId 排序，換出發機場會重排未載入的）。
+   全部機場載完才解鎖起飛，飛行中不再生成機場。 */
+AIRPORTS.forEach(function(ap){
+  registerStage("機場 "+ap.name+" "+ap.id,function(){
+    if(!ensureAirportBuilt(ap))throw new Error(ap.id+" build failed");
+  },2.2+ap.runways.length*1.1,60,ap.id,false,true);
+});
 
 /* 雲朵 */
 var cloudMesh,cloudData=[];
@@ -3919,7 +4171,7 @@ var cloudMesh,cloudData=[];
   var mat=new THREE.MeshStandardMaterial({color:0xffffff,roughness:1,
     transparent:true,opacity:0.66,depthWrite:false});
   cloudMesh=new THREE.InstancedMesh(geo,mat,count*perCloud);
-  cloudMesh.renderOrder=4;
+  cloudMesh.renderOrder=4;cloudMesh.frustumCulled=false;
   var seed=31;function rnd(){seed=(seed*16807)%2147483647;return seed/2147483647;}
   for(var i=0;i<count;i++){
     cloudData.push({
@@ -3999,13 +4251,13 @@ var LIVERIES={
       tailBg:"#002244",tailBg2:"#00142e",tailLogo:"ua",
       engine:"#002244",engineStripe:"#00b2d6",winglet:"#002244",flag:"us"}
 };
-/* thrust = 地面推力加速率（節/秒）：配合 KT_TO_U=0.20 的速度映射，
-   全油門滑跑到 Vr 約用掉一半跑道（桃園 920 為基準，約 30 秒，
-   廣體機略多、ATR 72 略少），加速有勁不暴衝；
+/* thrust = 地面推力加速率（節/秒）：配合 KT_TO_U=0.19 的速度映射，
+   全油門滑跑到 Vr 約 27–33 秒（ATR 72 較短、廣體機較長，
+   都在 25–40 秒規格內），約用掉一半跑道（桃園 920 為基準），加速有勁不暴衝；
    空中推力另用 airThrust，不受影響 */
 var AIRCRAFT={
   A320:{len:18.2,span:15.9,radius:0.99,gearH:1.58,engineR:0.52,engineLen:2.7,engineX:0.175,
-        vr:140,stall:118,maxSpeed:432,thrust:7.64,airThrust:17.5,dragK:0.000074,turn:1.12,name:"A320",typeLabel:"A320-200",
+        vr:140,stall:118,maxSpeed:432,thrust:7.85,airThrust:17.5,dragK:0.000074,turn:1.12,name:"A320",typeLabel:"A320-200",
         camDist:36,winglet:"sharklet",axles:1,windowStep:46,doors:[0.085,0.92],
         wingRoot:4.65,wingTip:1.45,wingSweep:2.45,dihedral:0.075,wingZ:0.22,wingThick:0.16,
         finH:3.55,finRoot:4.7,finTop:1.7,finSweep:2.15,
@@ -4015,7 +4267,7 @@ var AIRCRAFT={
                  [0.14,0.96,0.03,1],[0.20,1,0.03,1],[0.70,1,0.03,1],[0.81,0.94,0.11,0.96],
                  [0.89,0.79,0.25,0.88],[0.95,0.55,0.43,0.76],[1,0.17,0.59,0.6]]},
   A330:{len:28.6,span:24.9,radius:1.31,gearH:2.18,engineR:0.74,engineLen:4.0,engineX:0.145,
-        vr:155,stall:128,maxSpeed:448,thrust:8.59,airThrust:17.0,dragK:0.000068,turn:0.92,name:"A330",typeLabel:"A330-300",
+        vr:155,stall:128,maxSpeed:448,thrust:8.31,airThrust:17.0,dragK:0.000068,turn:0.92,name:"A330",typeLabel:"A330-300",
         camDist:44,winglet:"fence",axles:2,windowStep:31,doors:[0.065,0.30,0.62,0.93],
         wingRoot:7.6,wingTip:2.05,wingSweep:5.1,dihedral:0.085,wingZ:0.38,wingThick:0.23,
         finH:4.7,finRoot:6.4,finTop:2.3,finSweep:3.1,
@@ -4025,7 +4277,7 @@ var AIRCRAFT={
                  [0.135,0.96,0.03,1],[0.20,1,0.03,1],[0.73,1,0.03,1],[0.83,0.94,0.12,0.97],
                  [0.91,0.76,0.30,0.9],[0.965,0.47,0.50,0.78],[1,0.13,0.64,0.62]]},
   B777:{len:32.2,span:26.8,radius:1.60,gearH:2.62,engineR:1.02,engineLen:4.7,engineX:0.155,
-        vr:165,stall:136,maxSpeed:458,thrust:9.40,airThrust:18.0,dragK:0.000067,turn:0.84,name:"Boeing 777",typeLabel:"777-300ER",
+        vr:165,stall:136,maxSpeed:458,thrust:8.66,airThrust:18.0,dragK:0.000067,turn:0.84,name:"Boeing 777",typeLabel:"777-300ER",
         camDist:50,winglet:"raked",axles:3,windowStep:29,doors:[0.06,0.27,0.50,0.72,0.93],
         wingRoot:8.3,wingTip:1.9,wingSweep:6.2,dihedral:0.055,wingZ:0.45,wingThick:0.27,
         finH:4.8,finRoot:7.0,finTop:2.5,finSweep:3.4,
@@ -4035,7 +4287,7 @@ var AIRCRAFT={
                  [0.13,0.98,0.02,1],[0.19,1,0.02,1],[0.75,1,0.02,1],[0.85,0.93,0.14,0.95],
                  [0.92,0.74,0.34,0.82],[0.97,0.44,0.55,0.58],[1,0.10,0.68,0.34]]},
   A350:{len:29.2,span:27.6,radius:1.44,gearH:2.48,engineR:0.82,engineLen:4.3,engineX:0.145,
-        vr:162,stall:132,maxSpeed:455,thrust:9.16,airThrust:17.8,dragK:0.000068,turn:0.88,name:"A350",typeLabel:"A350-900",
+        vr:162,stall:132,maxSpeed:455,thrust:8.58,airThrust:17.8,dragK:0.000068,turn:0.88,name:"A350",typeLabel:"A350-900",
         camDist:48,winglet:"curved",axles:2,windowStep:30,doors:[0.065,0.29,0.60,0.93],
         wingRoot:7.8,wingTip:1.7,wingSweep:5.9,dihedral:0.09,wingZ:0.38,wingThick:0.23,
         finH:4.55,finRoot:6.6,finTop:2.35,finSweep:3.3,
@@ -4045,7 +4297,7 @@ var AIRCRAFT={
                  [0.145,0.97,0.02,1],[0.21,1,0.02,1],[0.74,1,0.02,1],[0.84,0.94,0.12,0.97],
                  [0.915,0.76,0.30,0.9],[0.968,0.47,0.50,0.78],[1,0.13,0.63,0.62]]},
   B737:{len:19.3,span:16.5,radius:0.95,gearH:1.36,engineR:0.47,engineLen:2.5,engineX:0.185,
-        vr:142,stall:120,maxSpeed:435,thrust:7.80,airThrust:17.5,dragK:0.000074,turn:1.10,name:"Boeing 737",typeLabel:"737-800",
+        vr:142,stall:120,maxSpeed:435,thrust:7.95,airThrust:17.5,dragK:0.000074,turn:1.10,name:"Boeing 737",typeLabel:"737-800",
         camDist:37,winglet:"blended",axles:1,windowStep:44,doors:[0.075,0.92],
         wingRoot:4.8,wingTip:1.35,wingSweep:2.8,dihedral:0.065,wingZ:0.32,wingThick:0.16,
         finH:3.75,finRoot:4.6,finTop:1.55,finSweep:2.35,
@@ -4056,7 +4308,7 @@ var AIRCRAFT={
                  [0.82,0.93,0.13,0.94],[0.90,0.76,0.30,0.84],[0.96,0.50,0.50,0.68],
                  [1,0.15,0.64,0.52]]},
   ATR72:{len:13.2,span:12.7,radius:0.64,gearH:1.05,engineR:0.34,engineLen:2.9,engineX:0.24,
-        vr:108,stall:88,maxSpeed:298,thrust:6.04,turn:1.28,name:"ATR 72",typeLabel:"ATR 72-600",
+        vr:108,stall:88,maxSpeed:298,thrust:6.45,turn:1.28,name:"ATR 72",typeLabel:"ATR 72-600",
         camDist:27,winglet:"none",axles:1,windowStep:40,doors:[0.12,0.90],
         wingRoot:3.0,wingTip:1.18,wingSweep:0.5,dihedral:0.035,wingZ:-0.55,wingThick:0.14,
         finH:2.6,finRoot:3.2,finTop:1.15,finSweep:1.35,
@@ -4071,13 +4323,13 @@ var AIRCRAFT={
 /* A320 family：同寬機身、長度依真實比例明顯不同（31.4 / 33.8 / 37.6 / 44.5m） */
 AIRCRAFT.A320.family=true;
 AIRCRAFT.A318=Object.assign({},AIRCRAFT.A320,{
-  len:15.7,span:15.9,vr:132,stall:112,thrust:7.17,name:"A318",typeLabel:"A318-100",
+  len:15.7,span:15.9,vr:132,stall:112,thrust:7.58,name:"A318",typeLabel:"A318-100",
   camDist:33,windowStep:54,doors:[0.09,0.90],wingZ:-0.12,noseGearZ:-5.6,gearZ:0.95});
 AIRCRAFT.A319=Object.assign({},AIRCRAFT.A320,{
-  len:16.8,span:15.9,vr:136,stall:115,thrust:7.41,name:"A319",typeLabel:"A319-100",
+  len:16.8,span:15.9,vr:136,stall:115,thrust:7.71,name:"A319",typeLabel:"A319-100",
   camDist:34,windowStep:50,doors:[0.085,0.91],wingZ:0.05,noseGearZ:-6.1,gearZ:1.05});
 AIRCRAFT.A321=Object.assign({},AIRCRAFT.A320,{
-  len:22.1,span:15.9,vr:148,stall:124,thrust:8.19,name:"A321",typeLabel:"A321-200",
+  len:22.1,span:15.9,vr:148,stall:124,thrust:8.11,name:"A321",typeLabel:"A321-200",
   camDist:41,windowStep:40,doors:[0.065,0.33,0.64,0.93],wingRoot:5.0,
   wingZ:0.72,noseGearZ:-8.2,gearZ:1.55,gearH:1.66});
 function profileAt(spec,t){
@@ -5159,13 +5411,16 @@ function buildRouteUI(){
     });
   });
   $("depSelect").addEventListener("change",function(){
-    initAudio();S.depId=this.value;S.camInit=false;placeAtDeparture();refreshMenu();
+    initAudio();S.depId=this.value;S.camInit=false;
+    if(typeof reprioritizePreload==="function")reprioritizePreload();
+    placeAtDeparture();refreshMenu();
   });
   document.querySelectorAll("#presetRow button").forEach(function(b){
     b.addEventListener("click",function(){
       initAudio();beep(660,0.08,0,"sine",0.06);
       S.depId=b.dataset.dep;
       S.menuView="airport";S.camInit=false;
+      if(typeof reprioritizePreload==="function")reprioritizePreload();
       placeAtDeparture();refreshMenu();
     });
   });
@@ -5251,7 +5506,8 @@ function setLivery(id){
 }
 function placeAtDeparture(){
   var ap=airportById(S.depId),rw=ap.runways[0],lay=airportLayout(ap);
-  if(typeof ensureAirportBuilt==="function")ensureAirportBuilt(ap);
+  /* 不在這裡同步生成機場（會卡住選單/飛行）；機場由預載佇列依
+     出發地距離優先生成，全部載完才解鎖開始飛行 */
   if(S.startPos==="gate"){
     /* 登機門出發：正常 nose-in 停法，機頭朝航廈，按「後推」由後推車推出 */
     var len=S.plane.spec.len;
@@ -5724,10 +5980,20 @@ window.addEventListener("resize",function(){
 
 /* ================= 飛行流程 ================= */
 function startFlight(){
+  if(LOAD.blocked){retryPreload();return;}
+  if(!LOAD.ready){
+    toast("世界預載中… "+LOAD.pct+"% · "+LOAD.label+"，載完即可起飛",2600);
+    return;
+  }
   initAudio();
   if(typeof ensureAirportBuilt==="function"){
     ensureAirportBuilt(airportById(S.depId));
   }
+  /* 選單→飛行鏡頭切換用淡入遮罩，不硬跳 */
+  var veil=$("fadeVeil");
+  if(veil){veil.style.transition="none";veil.style.opacity="1";
+    requestAnimationFrame(function(){requestAnimationFrame(function(){
+      veil.style.transition="opacity .65s ease";veil.style.opacity="0";});});}
   placeAtDeparture();
   S.freeCam=false;$("freeCamHint").style.display="none";
   S.mode="flying";S.camView=0;S.camInit=false;S.timeScale=1;
@@ -5780,8 +6046,8 @@ function stallSpeed(){
 function rotateSpeed(){
   return S.plane.spec.vr-[0,6,10,15][S.flaps];
 }
-var KT_TO_U=0.20;   /* 節 → 世界單位/秒：以機身長度為尺——A320 長 18.2 單位，
-                       40 節 = 8 單位/秒 ≈ 每秒 0.44 個機身長，
+var KT_TO_U=0.19;   /* 節 → 世界單位/秒：以機身長度為尺——A320 長 18.2 單位，
+                       40 節 = 7.6 單位/秒 ≈ 每秒 0.42 個機身長，
                        與真實 40 節（74 km/h）掠過地面標線的感覺相符；
                        舊值 0.092 讓 40 節只移動 3.7 單位/秒、像烏龜。
                        推力同步重調，起飛滑跑仍約用掉一半跑道。 */
@@ -6125,7 +6391,8 @@ function updateCamera(dt,t){
   var spec=S.plane.spec;
   if(S.freeCam){
     /* 自由攝影機：WASD 前後左右、Q/E 高度、滾輪放大/縮小（FOV）、滑鼠拖曳轉向，不穿入地面 */
-    camera.near=1.2;
+    var fcAgl=Math.max(0,S.fcPos.y-surfaceYAt(S.fcPos.x,S.fcPos.z));
+    camera.near=clamp(fcAgl*0.05,0.8,25);
     if(camera.fov!==S.fcFov)camera.fov=S.fcFov;
     camera.updateProjectionMatrix();
     scene.fog.near=3600;scene.fog.far=46000;
@@ -6146,10 +6413,16 @@ function updateCamera(dt,t){
       S.fcPos.z-Math.cos(S.fcYaw)*Math.cos(S.fcPitch));
     return;
   }
-  /* 遠景俯瞰時拉遠 near 平面，避免深度精度不足讓海洋蓋過低地出現條紋 */
+  /* 依高度/視角拉遠 near 平面：深度精度大幅提升，遠處機場鋪面、
+     道路與地形不再因深度誤差一段一段消失或冒出來 */
+  var aglNow=Math.max(0,S.pos.y-heightAt(S.pos.x,S.pos.z));
   var wantNear=(S.mode==="menu"&&S.menuView==="island")?220:
-    (S.mode==="menu"&&(S.menuView==="city"||S.menuView==="airport"))?12:1.2;
-  if(camera.near!==wantNear){camera.near=wantNear;camera.updateProjectionMatrix();}
+    (S.mode==="menu"&&(S.menuView==="city"||S.menuView==="airport"))?12:
+    (S.mode!=="menu"&&S.camView===1)?0.3:
+    (S.mode!=="menu"&&S.camView===2)?12:
+    (S.mode!=="menu")?clamp(aglNow*0.04,1.2,7):1.2;
+  if(Math.abs(camera.near-wantNear)>wantNear*0.25){
+    camera.near=wantNear;camera.updateProjectionMatrix();}
   if(S.mode==="menu"){
     var lookTX=0,lookTY=0,lookTZ=0,lerpRate=2.0;
     if(S.menuView==="island"){
@@ -6577,9 +6850,13 @@ function updateHUD(t){
 }
 
 /* ================= 主迴圈 ================= */
-var lastMs=performance.now(),elapsed=0,perfFrames=0,perfTime=0;
+var lastMs=performance.now(),elapsed=0,perfFrames=0,perfTime=0,lastRenderMs=0;
 function frame(nowMs){
   requestAnimationFrame(frame);
+  /* 預載期間選單畫面降到約 12fps，把 CPU 讓給場景生成，
+     低階裝置載入明顯加快；進度條是 DOM，仍即時更新 */
+  if(!LOAD.ready&&nowMs-lastRenderMs<80)return;
+  lastRenderMs=nowMs;
   try{
     var rawDt=(nowMs-lastMs)/1000;
     if(rawDt>0&&rawDt<2){
@@ -6647,7 +6924,7 @@ function frame(nowMs){
       var d=camera.position.distanceTo(sp.position);
       var w=clamp(d*0.085,36,980)*(sp.userData.labelScale||1);
       sp.scale.set(w,w*0.23,1);
-      sp.material.opacity=S.mode==="menu"?1:clamp((d-220)/320,0,0.96);
+      sp.material.opacity=S.mode==="menu"?1:clamp((d-150)/850,0,0.96);
     });
     if(S.mode==="flying"||S.mode==="paused"||S.mode==="ended")updateHUD(elapsed);
     updateAudio();
@@ -6681,6 +6958,7 @@ refreshMenu();
 updateThrottleUI();
 drawMinimap();
 requestAnimationFrame(frame);
+startPreload();
 </script>
 </body>
 </html>
